@@ -734,6 +734,9 @@ impl State {
             for r in self.screens[1].grid.iter_mut() {
                 r.clear(Pen::default(), cols);
             }
+            // Clearing a screen takes the cursor back from just past the
+            // last column, as ED 2 does.
+            self.cur.pending = false;
         }
         // The cursor, pending wrap included, carries over to the other
         // screen, and its row exists from now on (VTE makes sure of that on
@@ -1266,6 +1269,18 @@ mod tests {
         assert!(!t.st.on_alt);
         assert_eq!(lines(&t), ["main", ""]);
         assert_eq!((t.st.cur.row, t.st.cur.col), (0, 4));
+    }
+
+    #[test]
+    fn alt_screen_from_the_last_column() {
+        // The cursor stood just past the last column; the cleared alternate
+        // screen has it in the last column, and the saved one comes back
+        // as it was.
+        let mut t = term(3, 5);
+        t.feed(b"abcde\x1b[?1049hX");
+        assert_eq!(lines(&t), ["    X", "", ""]);
+        t.feed(b"\x1b[?1049lY");
+        assert_eq!(lines(&t), ["abcde", "Y", ""]);
     }
 
     #[test]

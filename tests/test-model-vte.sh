@@ -8,11 +8,11 @@
 #   tests/test-model-vte.sh [RANDOM_CASES] [SEED]
 #
 # The default (300 random streams from seed 1) agrees in every check, and so
-# does seed 7. The model is not VTE, though: other seeds find the odd stream
-# where they part, so far only after several resizes in a row with a
-# coloured background being scrolled in between (seed 11: 4 of 1381
-# checks). SHRINK=n reduces the first n failing random cases to a minimal
-# input and SHOW=n prints n failures in full.
+# do seeds 7, 23 and 42. The model is not VTE, though: another seed can find
+# the odd stream where they part, so far only after several resizes in a
+# row with a coloured background being scrolled in between (seed 11: one
+# stream, 4 of 1393 checks). SHRINK=n reduces the first n failing random
+# cases to a minimal input and SHOW=n prints n failures in full.
 #
 # Skips when the VTE introspection data or a display is missing.
 
@@ -196,6 +196,9 @@ FIXED = [
     ("save and restore", 3, 10, [f"abc{E}7{E}[3;5Hxy{E}8Z{E}[s{E}[1;1HQ{E}[uW".encode()]),
     ("alternate screen", 3, 10, [f"main{E}[?1049halt\r\n1\r\n2\r\n3{E}[?1049l+".encode()]),
     ("alternate screen 47", 3, 10, [f"main{E}[?47hALT{E}[?47l+".encode()]),
+    ("alternate screen from the last column", 3, 5, [f"abcde{E}[?1049hX{E}[?1049lY".encode()]),
+    ("alternate screen 47 from the last column", 3, 5, [f"abcde{E}[?47hX{E}[?47lY".encode()]),
+    ("alternate screen 1047 from the last column", 3, 5, [f"abcde{E}[?1047hXabcd{E}[?1047lY".encode()]),
     ("autowrap off", 2, 5, [f"{E}[?7labcdefgh{E}[?7h".encode()]),
     ("insert mode", 2, 10, [f"abcdef{E}[1;3H{E}[4hXY{E}[4lZ".encode()]),
     ("repeat", 2, 12, [f"ab{E}[3b-{E}[2b".encode()]),
