@@ -1,6 +1,6 @@
-# iterm2-copy-mode
+# linux-terminal-copy-mode
 
-Mac iTerm2의 Copy Mode(⇧⌘C)를 Ubuntu의 tmux와 WezTerm에서 같은 키로 쓰는 설정입니다. 마우스 없이 셸 출력을 키보드로 골라 시스템 클립보드에 복사합니다.
+Mac iTerm2의 Copy Mode(⇧⌘C)를 Linux 터미널에서 같은 키로 쓰는 설정입니다. 지금은 tmux와 WezTerm을 지원합니다. 마우스 없이 셸 출력을 키보드로 골라 시스템 클립보드에 복사합니다.
 
 Mac의 ⌘ 자리(스페이스 바 바로 옆)는 PC 키보드에서 Alt입니다. 그래서 ⇧⌘C는 **Alt+Shift+C**, ⌘C는 **Alt+C**가 됩니다. macOS의 WezTerm에서는 ⇧⌘C와 ⌘C 그대로입니다.
 
@@ -40,7 +40,7 @@ tmux.conf에 추가합니다.
 source-file /path/to/iterm2-copy-mode/tmux/copy-mode.conf
 ```
 
-복사한 내용은 `copy-command`로 갑니다. 기본값은 dotfiles의 클립보드 스크립트(`$HOME/.dotfiles/bin/pbcopy`)입니다. 다른 명령을 쓰려면 위 줄 다음에 지정합니다.
+복사한 내용은 `copy-command`로 갑니다. 기본으로 `wl-copy`(Wayland), `xclip`·`xsel`(X11), `pbcopy`(macOS) 중 먼저 찾은 것을 씁니다. 다른 명령을 쓰려면 위 줄 다음에 지정합니다.
 
 ```tmux
 set -s copy-command 'wl-copy'
