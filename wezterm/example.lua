@@ -6,6 +6,8 @@
 local wezterm = require 'wezterm'
 local config = wezterm.config_builder()
 
+-- Find iterm2_copy_mode.lua next to this file wherever it is loaded from.
+package.path = wezterm.config_dir .. '/?.lua;' .. package.path
 require('iterm2_copy_mode').apply(config)
 
 return config
