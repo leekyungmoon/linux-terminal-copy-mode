@@ -590,8 +590,7 @@ impl Relay {
             let mut out = Vec::new();
             render::enter(st, &r.cfg, &mut out);
             let mut renderer = Renderer::new();
-            let (frame, cursor) = copy.frame(st, &r.cfg);
-            renderer.draw(frame, cursor, copy.cols, &mut out);
+            renderer.draw(copy.frame(st, &r.cfg), copy.cols, &mut out);
             r.out.push(&out);
             r.session = Some(Session { copy, keys: KeyParser::new(), renderer, leave, alt: st.on_alt });
         });
@@ -627,8 +626,7 @@ impl Relay {
             }
             if leaving.is_none() {
                 let mut out = Vec::new();
-                let (frame, cursor) = session.copy.frame(st, &r.cfg);
-                session.renderer.draw(frame, cursor, session.copy.cols, &mut out);
+                session.renderer.draw(session.copy.frame(st, &r.cfg), session.copy.cols, &mut out);
                 r.out.push(&out);
             }
         });
@@ -697,8 +695,7 @@ impl Relay {
             // clear and draw afresh.
             session.renderer.invalidate();
             let mut out = b"\x1b[0m\x1b[2J".to_vec();
-            let (frame, cursor) = session.copy.frame(st, &r.cfg);
-            session.renderer.draw(frame, cursor, session.copy.cols, &mut out);
+            session.renderer.draw(session.copy.frame(st, &r.cfg), session.copy.cols, &mut out);
             r.out.push(&out);
         });
         self.flush();

@@ -5,6 +5,7 @@
 //! (DECSET 1049), cursor addressing, SGR, DECSCUSR and OSC 12/112.
 
 use crate::config::Config;
+use crate::copy::Frame;
 use crate::term::cell::{push_num, Pen, Row};
 use crate::term::{Charset, State};
 
@@ -61,6 +62,8 @@ pub fn emit_row(row: &Row, cols: usize, out: &mut Vec<u8>) {
 #[derive(Default)]
 pub struct Renderer {
     shown: Vec<Row>,
+    /// The cursor shape and colour last sent.
+    look: Option<(u16, Option<String>)>,
 }
 
 impl Renderer {
@@ -71,19 +74,34 @@ impl Renderer {
     /// Forget what is on the terminal: the next frame is drawn whole.
     pub fn invalidate(&mut self) {
         self.shown.clear();
+        self.look = None;
     }
 
-    /// Draw `frame`, sending only the rows that changed.
-    pub fn draw(&mut self, frame: Vec<Row>, cursor: (usize, usize), cols: usize, out: &mut Vec<u8>) {
-        for (r, row) in frame.iter().enumerate() {
+    /// Draw `frame`, sending only the rows that changed, and the cursor's
+    /// shape and colour when they changed.
+    pub fn draw(&mut self, frame: Frame, cols: usize, out: &mut Vec<u8>) {
+        for (r, row) in frame.rows.iter().enumerate() {
             if self.shown.get(r) == Some(row) {
                 continue;
             }
             cup(out, r, 0);
             emit_row(row, cols, out);
         }
-        cup(out, cursor.0, cursor.1);
-        self.shown = frame;
+        let look = (frame.shape, frame.colour);
+        if self.look.as_ref() != Some(&look) {
+            csi_num(out, b"\x1b[", look.0 as u32, b" q");
+            match &look.1 {
+                Some(colour) => {
+                    out.extend_from_slice(b"\x1b]12;");
+                    out.extend_from_slice(colour.as_bytes());
+                    out.push(0x07);
+                }
+                None => out.extend_from_slice(b"\x1b]112\x07"),
+            }
+            self.look = Some(look);
+        }
+        cup(out, frame.cursor.0, frame.cursor.1);
+        self.shown = frame.rows;
     }
 }
 
@@ -97,7 +115,7 @@ fn mode(out: &mut Vec<u8>, private: bool, n: u16, on: bool) {
 /// alternate screen is used, so that leaving brings the screen back exactly;
 /// when the child is itself on the alternate screen, copy mode draws over it
 /// and [`leave`] repaints it.
-pub fn enter(st: &State, cfg: &Config, out: &mut Vec<u8>) {
+pub fn enter(st: &State, _cfg: &Config, out: &mut Vec<u8>) {
     if !st.on_alt {
         out.extend_from_slice(b"\x1b[?1049h");
     }
@@ -126,11 +144,9 @@ pub fn enter(st: &State, cfg: &Config, out: &mut Vec<u8>) {
     if st.cur.charsets != [Charset::Ascii; 2] || st.cur.shift != 0 {
         out.extend_from_slice(b"\x1b(B\x0f");
     }
+    // The cursor's shape and colour come with the first frame.
     mode(out, true, 25, true);
-    csi_num(out, b"\x1b[", cfg.cursor_style as u32, b" q");
-    out.extend_from_slice(b"\x1b]12;");
-    out.extend_from_slice(cfg.cursor_colour.as_bytes());
-    out.extend_from_slice(b"\x07\x1b[0m");
+    out.extend_from_slice(b"\x1b[0m");
 }
 
 /// Give the terminal back as the child left it.
@@ -244,7 +260,7 @@ mod tests {
         let cfg = Config::default();
         let mut out = Vec::new();
         enter(&t.st, &cfg, &mut out);
-        assert_eq!(text(&out), "E[?1049hE[?2004hE[?25hE[3 qE]12;#ff8700BE[0m");
+        assert_eq!(text(&out), "E[?1049hE[?2004hE[?25hE[0m");
         out.clear();
         leave(&t.st, &mut out);
         assert_eq!(text(&out), "E[0mE]112BE[0 qE[?1049lE[?2004l");
@@ -257,7 +273,7 @@ mod tests {
         let cfg = Config::default();
         let mut out = Vec::new();
         enter(&t.st, &cfg, &mut out);
-        assert_eq!(text(&out), "E[?1049hE[?1000lE[?1006lE[>4;0mE[?25hE[3 qE]12;#ff8700BE[0m");
+        assert_eq!(text(&out), "E[?1049hE[?1000lE[?1006lE[>4;0mE[?25hE[0m");
         out.clear();
         leave(&t.st, &mut out);
         assert_eq!(text(&out), "E[0mE]12;redBE[5 qE[?1049lE[?25lE[?1000hE[?1006hE[>4;2m");
@@ -294,14 +310,22 @@ mod tests {
         let mut t = Term::new(3, 10, 100);
         t.feed("one\r\n한글 x\r\nthree".as_bytes());
         let rows: Vec<Row> = t.st.grid().iter().cloned().collect();
+        let frame = |rows: Vec<Row>, cursor, colour: Option<&str>| Frame { rows, cursor, shape: 6, colour: colour.map(str::to_string) };
         let mut r = Renderer::new();
         let mut out = Vec::new();
-        r.draw(rows.clone(), (2, 5), 10, &mut out);
-        assert_eq!(text(&out), "E[1;1HE[0moneE[0mE[KE[2;1HE[0m한E[3G글E[5G xE[0mE[KE[3;1HE[0mthreeE[0mE[KE[3;6H");
+        r.draw(frame(rows.clone(), (2, 5), None), 10, &mut out);
+        assert_eq!(
+            text(&out),
+            "E[1;1HE[0moneE[0mE[KE[2;1HE[0m한E[3G글E[5G xE[0mE[KE[3;1HE[0mthreeE[0mE[KE[6 qE]112BE[3;6H"
+        );
         out.clear();
         let mut changed = rows.clone();
         changed[0].cells[0].c = 'O';
-        r.draw(changed, (0, 0), 10, &mut out);
+        r.draw(frame(changed.clone(), (0, 0), None), 10, &mut out);
         assert_eq!(text(&out), "E[1;1HE[0mOneE[0mE[KE[1;1H");
+        // The cursor's colour is sent again only when it changes.
+        out.clear();
+        r.draw(frame(changed, (0, 1), Some("#c1deff")), 10, &mut out);
+        assert_eq!(text(&out), "E[6 qE]12;#c1deffBE[1;2H");
     }
 }

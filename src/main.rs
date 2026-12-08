@@ -14,6 +14,7 @@ mod relay;
 mod render;
 mod sys;
 mod term;
+mod tmux;
 
 mod debug {
     //! `copymode __model ROWS COLS`: drive the screen model from a script on
@@ -119,6 +120,9 @@ copy with y or Alt-C, leave with Esc.
 
 Settings: ~/.config/copymode/config and COPYMODE_* variables; see README.
 COPYMODE_DISABLE=1 runs COMMAND without the relay.
+
+In tmux, Alt-Shift-C runs `copymode --tmux-open PANE CLIENT`, which shows
+the same copy mode in a popup over the pane (tmux/copy-mode.conf).
 ";
 
 fn main() {
@@ -126,6 +130,13 @@ fn main() {
     if args.first().map_or(false, |a| a == "__model") {
         let rest: Vec<String> = args[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
         std::process::exit(debug::run(&rest));
+    }
+    // Inside tmux (see tmux/copy-mode.conf): the popup over a pane.
+    let text = |i: usize| args.get(i).map(|a| a.to_string_lossy().into_owned());
+    match (text(0).as_deref(), text(1), text(2)) {
+        (Some("--tmux-open"), Some(pane), Some(client)) => std::process::exit(tmux::open(&pane, &client)),
+        (Some("--tmux-view"), Some(pane), _) => std::process::exit(tmux::view(&pane)),
+        _ => {}
     }
     let mut login = false;
     while let Some(first) = args.first() {

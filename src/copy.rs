@@ -1,9 +1,9 @@
 //! Copy mode: a cursor and a selection over a frozen picture of the screen
 //! and its scrollback. Keys follow iTerm2's Copy Mode and tmux's vi keys.
 
-use crate::config::Config;
+use crate::config::{parse_color, Config, CursorStyle};
 use crate::input::Key;
-use crate::term::cell::{Cell, Row};
+use crate::term::cell::{attr, Cell, Color, Row};
 use crate::term::State;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -49,6 +49,17 @@ fn class(c: char, big: bool) -> Class {
 
 type Pos = (usize, usize);
 
+/// What copy mode shows: its rows, where the terminal's cursor goes, and
+/// that cursor's shape (DECSCUSR) and colour (OSC 12; `None` for the
+/// terminal's own).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    pub rows: Vec<Row>,
+    pub cursor: (usize, usize),
+    pub shape: u16,
+    pub colour: Option<String>,
+}
+
 pub struct CopyMode {
     /// The rows of the screen when copy mode began.
     screen: Vec<Row>,
@@ -60,7 +71,8 @@ pub struct CopyMode {
     top: usize,
     cy: usize,
     cx: usize,
-    /// Column the cursor returns to when moving up and down.
+    /// Column the cursor keeps when moving up and down, as in iTerm2: it
+    /// may stand past the end of a shorter line.
     want: usize,
     /// Selection mode and where it was started.
     sel: Option<(SelMode, Pos)>,
@@ -106,13 +118,42 @@ impl CopyMode {
         self.top = self.total().saturating_sub(view_from_bottom.max(self.rows));
         self.sel = None;
         self.pending = Pending::None;
-        self.cx = self.cx.min(self.max_cx(st, self.cy));
+        self.cx = self.snap(st, (self.cy, self.cx.min(self.cols - 1)));
         self.want = self.cx;
         self.scroll_into_view();
     }
 
     fn total(&self) -> usize {
         self.sb_len + self.screen.len()
+    }
+
+    /// The history arrived later (copy mode in tmux): `full` is `old` with
+    /// lines above it. Everything moves down by those lines. False, and
+    /// nothing changes, when the screens differ: the pane changed meanwhile.
+    pub fn add_history(&mut self, old: &State, full: &State) -> bool {
+        if full.on_alt || old.on_alt || full.rows != old.rows || full.cols != old.cols || full.grid() != old.grid() {
+            return false;
+        }
+        if self.sb_len != old.sb.len() || full.sb.len() < old.sb.len() {
+            return false;
+        }
+        let added = full.sb.len() - old.sb.len();
+        self.sb_len = full.sb.len();
+        self.cy += added;
+        self.top += added;
+        if let Some((mode, (line, col))) = self.sel {
+            self.sel = Some((mode, (line + added, col)));
+        }
+        true
+    }
+
+    /// Put the cursor on `line`, counted from the top of the history, at
+    /// `col`, and bring it into view.
+    pub fn place(&mut self, st: &State, line: usize, col: usize) {
+        self.cy = line.min(self.total() - 1);
+        self.cx = self.snap(st, (self.cy, col.min(self.cols - 1)));
+        self.want = self.cx;
+        self.scroll_into_view();
     }
 
     fn row(&self, st: &State, i: usize) -> Row {
@@ -142,11 +183,67 @@ impl CopyMode {
 
     /// Never rest on the second half of a wide character.
     fn snap(&self, st: &State, (line, col): Pos) -> usize {
-        let row = self.row(st, line);
+        Self::snap_in(&self.row(st, line), col)
+    }
+
+    fn snap_in(row: &Row, col: usize) -> usize {
         if col > 0 && col < row.cells.len() && row.cells[col].width == 0 {
             col - 1
         } else {
             col
+        }
+    }
+
+    /// Never written, or erased (a written space is not empty).
+    fn empty_in(row: &Row, col: usize) -> bool {
+        col >= row.cells.len() || row.cells[col].is_empty()
+    }
+
+    /// One step right, as iTerm2 takes it: over a run of empty cells to the
+    /// next character, or to the start of the next line when the run goes
+    /// on to the end of this one.
+    fn step_right(&self, st: &State, (line, col): Pos) -> Pos {
+        let row = self.row(st, line);
+        let mut x = col + if col < row.cells.len() && row.cells[col].width == 2 { 2 } else { 1 };
+        loop {
+            if x >= self.cols {
+                return if line + 1 < self.total() { (line + 1, 0) } else { (line, self.cols - 1) };
+            }
+            if !Self::empty_in(&row, x) {
+                return (line, Self::snap_in(&row, x));
+            }
+            x += 1;
+        }
+    }
+
+    /// One step left, as iTerm2 takes it: from inside a run of empty cells
+    /// to just after the character before it, and from the start of a line
+    /// to the end of the text on the line above.
+    fn step_left(&self, st: &State, (line, col): Pos) -> Pos {
+        let (mut y, mut x) = (line, col as isize);
+        let mut row = self.row(st, y);
+        let mut moved = 0;
+        loop {
+            let prev = (y, x as usize);
+            x -= 1;
+            if x == 0 {
+                return (y, 0);
+            }
+            if x < 0 {
+                if y == 0 {
+                    return (0, 0);
+                }
+                y -= 1;
+                row = self.row(st, y);
+                x = self.cols as isize - 1;
+                if moved > 0 {
+                    return (y, Self::snap_in(&row, x as usize));
+                }
+            }
+            moved += 1;
+            if !Self::empty_in(&row, x as usize) {
+                return if moved > 1 { prev } else { (y, Self::snap_in(&row, x as usize)) };
+            }
         }
     }
 
@@ -477,9 +574,9 @@ impl CopyMode {
 
     fn vertical(&mut self, st: &State, line: usize) {
         self.cy = line.min(self.total() - 1);
-        // A block keeps its column even where the line is shorter.
-        let limit = if matches!(self.sel, Some((SelMode::Block, _))) { self.cols - 1 } else { self.max_cx(st, self.cy) };
-        self.cx = self.snap(st, (self.cy, self.want.min(limit)));
+        // As in iTerm2 the column stays, also past the end of a shorter
+        // line (tmux and vi pull the cursor back to the text).
+        self.cx = self.snap(st, (self.cy, self.want.min(self.cols - 1)));
     }
 
     fn page(&mut self, st: &State, delta: isize) {
@@ -555,8 +652,10 @@ impl CopyMode {
         self.count = 0;
         let last = self.total() - 1;
         match key {
-            Key::Esc | Key::Char('q') | Key::Ctrl('c') | Key::Ctrl('g') | Key::Alt('C') => return Outcome::Exit,
-            Key::Char('y') | Key::Ctrl('k') | Key::Alt('c') => {
+            Key::Esc | Key::Char('q') | Key::Ctrl('g') | Key::Alt('C') => return Outcome::Exit,
+            // Ctrl-C copies too, as Ctrl-C copies in desktop applications;
+            // with nothing selected these just leave.
+            Key::Char('y') | Key::Ctrl('k') | Key::Alt('c') | Key::Ctrl('c') => {
                 return match self.selection_text(st) {
                     Some(text) => Outcome::Copy(text),
                     None => Outcome::Exit,
@@ -595,28 +694,13 @@ impl CopyMode {
             // Moving by one.
             Key::Char('h') | Key::Left | Key::Backspace => {
                 for _ in 0..n {
-                    if self.cx > 0 {
-                        self.cx = self.snap(st, (self.cy, self.cx - 1));
-                    } else if self.cy > 0 {
-                        self.cy -= 1;
-                        self.cx = self.max_cx(st, self.cy);
-                    }
+                    (self.cy, self.cx) = self.step_left(st, (self.cy, self.cx));
                 }
                 self.want = self.cx;
             }
             Key::Char('l') | Key::Right => {
                 for _ in 0..n {
-                    let row = self.row(st, self.cy);
-                    let step = if self.cx < row.cells.len() && row.cells[self.cx].width == 2 { 2 } else { 1 };
-                    // In a block selection the cursor may go past the text.
-                    let block = matches!(self.sel, Some((SelMode::Block, _)));
-                    let limit = if block { self.cols - 1 } else { self.max_cx(st, self.cy) };
-                    if self.cx + step <= limit {
-                        self.cx += step;
-                    } else if !block && self.cy < last {
-                        self.cy += 1;
-                        self.cx = 0;
-                    }
+                    (self.cy, self.cx) = self.step_right(st, (self.cy, self.cx));
                 }
                 self.want = self.cx;
             }
@@ -639,7 +723,7 @@ impl CopyMode {
             }
             Key::Char('$') | Key::End => {
                 self.cx = self.max_cx(st, self.cy);
-                self.want = usize::MAX;
+                self.want = self.cx;
             }
             // By words.
             Key::Char('w') | Key::Tab | Key::Alt('f') | Key::AltRight => {
@@ -772,8 +856,8 @@ impl CopyMode {
 
     // --- drawing -----------------------------------------------------------
 
-    /// The picture to show and where the cursor goes on it.
-    pub fn frame(&self, st: &State, cfg: &Config) -> (Vec<Row>, (usize, usize)) {
+    /// The picture to show, where the cursor goes on it and how it looks.
+    pub fn frame(&self, st: &State, cfg: &Config) -> Frame {
         let mut out = Vec::with_capacity(self.rows);
         for r in 0..self.rows {
             let line = self.top + r;
@@ -799,12 +883,15 @@ impl CopyMode {
         self.label(&mut out[0], self.cols.saturating_sub(place.len()), &place, cfg);
         let mut cursor = (self.cy - self.top, self.cx);
         let bottom = self.rows - 1;
+        let mut tee = cfg.cursor_style == CursorStyle::Tee;
         match &self.pending {
             Pending::Search { forward, text } => {
                 let prompt = format!("{}{}", if *forward { '/' } else { '?' }, text);
                 out[bottom] = Row::new();
                 let width = self.label(&mut out[bottom], 0, &prompt, cfg);
                 cursor = (bottom, width.min(self.cols - 1));
+                // Typing a search: a plain bar where the next letter goes.
+                tee = false;
             }
             _ => {
                 if let Some(message) = &self.message {
@@ -815,7 +902,57 @@ impl CopyMode {
                 }
             }
         }
-        (out, cursor)
+        let selecting = self.sel.is_some();
+        if tee {
+            self.tee(&mut out[cursor.0], cursor.1, selecting, cfg);
+        }
+        Frame {
+            rows: out,
+            cursor,
+            shape: cfg.cursor_style.decscusr(),
+            colour: if selecting { cfg.cursor_colour_selecting.clone() } else { cfg.cursor_colour.clone() },
+        }
+    }
+
+    /// iTerm2's copy mode cursor, drawn with what every terminal has: the
+    /// character under the cursor in reverse video (in the selecting colour
+    /// while there is a selection), and a line over it and over the
+    /// character before it. The terminal's own cursor, a bar on the left
+    /// edge of the character, completes the T.
+    fn tee(&self, row: &mut Row, col: usize, selecting: bool, cfg: &Config) {
+        if col >= self.cols {
+            return;
+        }
+        let width = if col < row.cells.len() && row.cells[col].width == 2 && col + 1 < self.cols { 2 } else { 1 };
+        if row.cells.len() < col + width {
+            row.cells.resize(col + width, Cell::BLANK);
+        }
+        let fill = if selecting { cfg.cursor_colour_selecting.as_deref().and_then(parse_color) } else { None };
+        for cell in &mut row.cells[col..col + width] {
+            match fill {
+                Some(bg) => {
+                    cell.pen.bg = bg;
+                    cell.pen.fg = Color::Rgb(0, 0, 0);
+                    cell.pen.flags &= !attr::INVERSE;
+                }
+                None => cell.pen.flags ^= attr::INVERSE,
+            }
+            cell.pen.flags |= attr::OVERLINE;
+        }
+        if col == 0 {
+            return;
+        }
+        let mut left = col - 1;
+        if left > 0 && left < row.cells.len() && row.cells[left].width == 0 {
+            left -= 1;
+        }
+        let width = if left < row.cells.len() && row.cells[left].width == 2 { 2 } else { 1 };
+        if row.cells.len() < left + width {
+            row.cells.resize(left + width, Cell::BLANK);
+        }
+        for cell in &mut row.cells[left..left + width] {
+            cell.pen.flags |= attr::OVERLINE;
+        }
     }
 
     /// Write `text` into `row` from `col` in the selection colours; returns
@@ -905,7 +1042,7 @@ mod tests {
         assert_eq!(keys(&mut cm, &t, "g\x16jjllly"), Outcome::Copy("alph\nbeta\ngamm".into()));
         // A block reaching past short lines takes what is there.
         let (t, mut cm) = setup(4, 20, b"ab\r\nabcdef\r\na");
-        assert_eq!(keys(&mut cm, &t, "gl\x16jjllly"), Outcome::Copy("b\nbcde\n".into()));
+        assert_eq!(keys(&mut cm, &t, "gl\x16jllljy"), Outcome::Copy("b\nbcde\n".into()));
     }
 
     #[test]
@@ -990,7 +1127,7 @@ mod tests {
         assert_eq!(cm.cy, 44);
         keys(&mut cm, &t, "10k");
         assert_eq!((cm.cy, cm.top), (34, 34));
-        let (frame, cursor) = cm.frame(&t.st, &Config::default());
+        let Frame { rows: frame, cursor, .. } = cm.frame(&t.st, &Config::default());
         assert_eq!(frame[0].text(0, 7), "line 34");
         assert_eq!(cursor, (0, 0));
         assert_eq!(frame[0].text(13, 20), "[12/46]");
@@ -1033,7 +1170,7 @@ mod tests {
         assert_eq!((cm.cy, cm.cx), (1, 11));
         // Searching upward, and the prompt is drawn at the bottom.
         keys(&mut cm, &t, "G?beta");
-        let (frame, cursor) = cm.frame(&t.st, &Config::default());
+        let Frame { rows: frame, cursor, .. } = cm.frame(&t.st, &Config::default());
         assert_eq!(frame[5].text(0, 5), "?beta");
         assert_eq!(cursor, (5, 5));
         keys(&mut cm, &t, "\r");
@@ -1044,9 +1181,10 @@ mod tests {
     fn frame_highlights_the_selection() {
         let (t, mut cm) = setup(3, 10, b"abcdef\r\nghi");
         keys(&mut cm, &t, "glvj");
-        let cfg = Config::default();
-        let (frame, cursor) = cm.frame(&t.st, &cfg);
+        let cfg = Config { cursor_style: CursorStyle::Shape(2), ..Config::default() };
+        let Frame { rows: frame, cursor, shape, .. } = cm.frame(&t.st, &cfg);
         assert_eq!(cursor, (1, 1));
+        assert_eq!(shape, 2);
         let marked: Vec<Vec<bool>> = frame.iter().map(|r| r.cells.iter().map(|c| c.pen == cfg.selection).collect()).collect();
         assert_eq!(marked[0][..6], [false, true, true, true, true, true]);
         assert_eq!(marked[1][..3], [true, true, false]);
@@ -1057,6 +1195,139 @@ mod tests {
         let (t, mut cm) = setup(3, 10, b"a\r\nb\r\nc\r\nd\x1b[?1049h\x1b[HALT");
         assert_eq!(cm.total(), 3);
         assert_eq!(keys(&mut cm, &t, "gv$y"), Outcome::Copy("ALT".into()));
+    }
+
+    #[test]
+    fn up_and_down_keep_the_column() {
+        // As in iTerm2: past the end of a shorter line, and back.
+        let (t, mut cm) = setup(4, 30, b"a longer first line\r\nab\r\n\r\nanother long line");
+        keys(&mut cm, &t, "g10l");
+        assert_eq!((cm.cy, cm.cx), (0, 10));
+        for line in 1..4 {
+            keys(&mut cm, &t, "j");
+            assert_eq!((cm.cy, cm.cx), (line, 10));
+        }
+        keys(&mut cm, &t, "kkk");
+        assert_eq!((cm.cy, cm.cx), (0, 10));
+        // Moving down and up from the end of a line keeps that column too.
+        keys(&mut cm, &t, "$jk");
+        assert_eq!((cm.cy, cm.cx), (0, 19));
+        // A selection made that way takes what the lines hold.
+        keys(&mut cm, &t, "g10lvjj");
+        assert_eq!(cm.key(&t.st, Key::Ctrl('c')), Outcome::Copy("irst line\nab\n".into()));
+        // The cursor never stands on the second half of a wide character,
+        // and the column it keeps comes back on the next line.
+        let (t, mut cm) = setup(3, 20, "abc\r\n한글".as_bytes());
+        keys(&mut cm, &t, "gllj");
+        assert_eq!((cm.cy, cm.cx), (1, 2));
+        keys(&mut cm, &t, "g0lj");
+        assert_eq!((cm.cy, cm.cx), (1, 0));
+        keys(&mut cm, &t, "k");
+        assert_eq!((cm.cy, cm.cx), (0, 1));
+    }
+
+    #[test]
+    fn left_and_right_skip_empty_cells_as_in_iterm2() {
+        let (t, mut cm) = setup(4, 20, b"hello\r\nworld wide\r\nx");
+        keys(&mut cm, &t, "gj9lk");
+        assert_eq!((cm.cy, cm.cx), (0, 9));
+        // From the empty part of a line: h goes to just after the text, l
+        // on to the start of the next line.
+        keys(&mut cm, &t, "h");
+        assert_eq!((cm.cy, cm.cx), (0, 5));
+        keys(&mut cm, &t, "h");
+        assert_eq!((cm.cy, cm.cx), (0, 4));
+        keys(&mut cm, &t, "l");
+        assert_eq!((cm.cy, cm.cx), (1, 0));
+        keys(&mut cm, &t, "h");
+        assert_eq!((cm.cy, cm.cx), (0, 5));
+        // A written space is a character, not an empty cell.
+        keys(&mut cm, &t, "j0llll");
+        assert_eq!((cm.cy, cm.cx), (1, 4));
+        keys(&mut cm, &t, "l");
+        assert_eq!((cm.cy, cm.cx), (1, 5));
+        // The last line ends in its last column.
+        keys(&mut cm, &t, "Gl");
+        assert_eq!((cm.cy, cm.cx), (3, 19));
+    }
+
+    #[test]
+    fn control_c_copies() {
+        let (t, mut cm) = setup(3, 20, b"first line");
+        keys(&mut cm, &t, "0v$");
+        assert_eq!(cm.key(&t.st, Key::Ctrl('c')), Outcome::Copy("first line".into()));
+        // Nothing selected: it leaves.
+        let (t, mut cm) = setup(3, 20, b"first line");
+        assert_eq!(cm.key(&t.st, Key::Ctrl('c')), Outcome::Exit);
+        // Typing a search, it gives up the search only.
+        let (t, mut cm) = setup(3, 20, b"first line");
+        keys(&mut cm, &t, "/fi");
+        assert_eq!(cm.key(&t.st, Key::Ctrl('c')), Outcome::Continue);
+        assert!(matches!(cm.pending, Pending::None));
+    }
+
+    #[test]
+    fn the_cursor_is_drawn_as_in_iterm2() {
+        let (t, mut cm) = setup(3, 10, b"$ ab\r\nx");
+        keys(&mut cm, &t, "gll");
+        let cfg = Config::default();
+        let f = cm.frame(&t.st, &cfg);
+        assert_eq!((f.cursor, f.shape, f.colour.clone()), ((0, 2), 6, None));
+        let flags: Vec<u16> = f.rows[0].cells.iter().map(|c| c.pen.flags).collect();
+        // A line over the character and the one before it; the character
+        // itself reversed.
+        assert_eq!(flags[..4], [0, attr::OVERLINE, attr::OVERLINE | attr::INVERSE, 0]);
+        // While selecting, the character takes the selecting colour.
+        keys(&mut cm, &t, "v");
+        let f = cm.frame(&t.st, &cfg);
+        assert_eq!(f.colour.as_deref(), Some("#c1deff"));
+        let cell = f.rows[0].cells[2];
+        assert_eq!((cell.pen.bg, cell.pen.fg, cell.pen.flags), (Color::Rgb(0xc1, 0xde, 0xff), Color::Rgb(0, 0, 0), attr::OVERLINE));
+        // Past the end of the text the empty cell shows the cursor too.
+        let (t2, mut cm2) = setup(3, 20, b"ab\r\nabcdefgh");
+        keys(&mut cm2, &t2, "g0jllllllk");
+        let f = cm2.frame(&t2.st, &cfg);
+        assert_eq!(f.cursor, (0, 6));
+        assert_eq!(f.rows[0].cells[6].c, '\0');
+        assert_eq!(f.rows[0].cells[6].pen.flags, attr::OVERLINE | attr::INVERSE);
+        assert_eq!(f.rows[0].cells[5].pen.flags, attr::OVERLINE);
+        assert_eq!(f.rows[0].cells[4].pen.flags, 0);
+        let mut drawn = Vec::new();
+        crate::render::emit_row(&f.rows[0], 20, &mut drawn);
+        let drawn = String::from_utf8_lossy(&drawn).replace('\x1b', "E");
+        assert!(drawn.starts_with("E[0mab   E[0;53m E[0;7;53m E[0m"), "{drawn}");
+        // A wide character is reversed whole.
+        let (t, mut cm) = setup(2, 10, "a한b".as_bytes());
+        keys(&mut cm, &t, "0l");
+        let f = cm.frame(&t.st, &cfg);
+        let flags: Vec<u16> = f.rows[0].cells.iter().map(|c| c.pen.flags).collect();
+        assert_eq!(flags[..4], [attr::OVERLINE, attr::OVERLINE | attr::INVERSE, attr::OVERLINE | attr::INVERSE, 0]);
+        // Another cursor style draws nothing in the cells.
+        let cfg = Config { cursor_style: CursorStyle::Shape(2), ..Config::default() };
+        let f = cm.frame(&t.st, &cfg);
+        assert!(f.rows[0].cells.iter().all(|c| c.pen.flags == 0));
+        assert_eq!(f.shape, 2);
+        let _ = t2;
+    }
+
+    #[test]
+    fn history_added_later_goes_above() {
+        let mut shown = Term::new(3, 20, 100);
+        shown.feed(b"c\r\nd\r\ne");
+        let mut full = Term::new(3, 20, 100);
+        full.feed(b"a\r\nb\r\nc\r\nd\r\ne");
+        let mut cm = CopyMode::new(&shown.st);
+        cm.place(&shown.st, 1, 0);
+        keys(&mut cm, &shown, "v");
+        assert!(cm.add_history(&shown.st, &full.st));
+        assert_eq!((cm.cy, cm.top, cm.total()), (3, 2, 5));
+        assert_eq!(keys(&mut cm, &full, "gy"), Outcome::Copy("a\nb\nc\nd".into()));
+        // A pane that changed meanwhile keeps what was shown.
+        let mut other = Term::new(3, 20, 100);
+        other.feed(b"a\r\nb\r\nc\r\nd\r\nX");
+        let mut cm = CopyMode::new(&shown.st);
+        assert!(!cm.add_history(&shown.st, &other.st));
+        assert_eq!(cm.total(), 3);
     }
 
     #[test]

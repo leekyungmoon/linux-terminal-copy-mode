@@ -2,7 +2,7 @@
 
 Mac iTerm2의 Copy Mode(⇧⌘C)를 Linux 터미널에서 같은 키로 씁니다. 마우스 없이 셸 출력을 키보드로 골라 시스템 클립보드에 복사합니다. 터미널 프로그램을 바꾸지 않아도 되고, tmux가 없어도 됩니다.
 
-Mac의 ⌘ 자리(스페이스 바 바로 옆)는 PC 키보드에서 Alt입니다. 그래서 ⇧⌘C는 **Alt+Shift+C**, ⌘C는 **Alt+C**가 됩니다.
+Mac의 ⌘ 자리(스페이스 바 바로 옆)는 PC 키보드에서 Alt입니다. 그래서 ⇧⌘C는 **Alt+Shift+C**, ⌘C는 **Alt+C**가 됩니다. PC에서 익숙한 **Ctrl+C**로도 복사됩니다.
 
 ## 키
 
@@ -14,9 +14,9 @@ Mac의 ⌘ 자리(스페이스 바 바로 옆)는 PC 키보드에서 Alt입니�
 | Space, v | 같음 | 글자 단위 선택 시작, 다시 누르면 선택 해제 |
 | V / Ctrl+V | 같음 | 줄 / 사각 선택 |
 | Ctrl+Space | 같음 | 선택 멈춤 |
-| ⌘C, y, Ctrl+K | Alt+C, y, Ctrl+K | 복사하고 나가기 |
-| Esc, q, Ctrl+C, Ctrl+G | 같음 | 나가기 |
-| h j k l, 방향키 | 같음 | 한 칸 이동 |
+| ⌘C, y, Ctrl+K | Alt+C, Ctrl+C, y, Ctrl+K | 복사하고 나가기 (선택이 없으면 클립보드는 그대로 두고 나가기) |
+| Esc, q, Ctrl+G | 같음 | 나가기 |
+| h j k l, 방향키 | 같음 | 한 칸 이동. 위아래로 옮길 때는 iTerm2처럼 열이 그대로입니다(짧은 줄에서도 글자 끝으로 당겨지지 않음) |
 | w b, Tab, ⇧Tab, ⌥←/→, ⌥B/F | 같음 (⌥ = Alt) | 단어 이동 |
 | 0 ^ $, ⌥M | 같음 | 줄 처음, 들여쓰기 시작, 줄 끝 |
 | Return | 같음 | 다음 줄 처음 |
@@ -26,10 +26,14 @@ Mac의 ⌘ 자리(스페이스 바 바로 옆)는 PC 키보드에서 Alt입니�
 
 tmux의 vi 키도 그대로 됩니다: `e` `W` `B` `E`(단어), Ctrl+U/D(반 화면), Ctrl+E/Y(한 줄 스크롤), `/` `?` `n` `N`(검색), `f` `F` `t` `T` `;` `,`(줄 안에서 글자 찾기), `{` `}`(빈 줄), 숫자(반복: `5j`).
 
+### 커서
+
+iTerm2의 copy mode 커서는 두 칸 너비의 역삼각형과 글자 왼쪽 세로 막대입니다. 터미널은 커서를 블록·밑줄·막대로만 그리므로, 여기서는 같은 윤곽을 글자 속성으로 그립니다: 글자 왼쪽의 세로 막대(터미널 커서), 그 글자와 앞 글자 위의 가로줄, 그리고 글자 자체를 반전해 눈에 띄게 합니다. 선택하는 동안에는 iTerm2처럼 하늘색(`#c1deff`)으로 바뀝니다. `cursor-style`로 블록·밑줄·막대로 바꿀 수 있습니다.
+
 ## 어디서 동작하나
 
 - **일반 터미널 (GNOME Terminal 등)**: `copymode`라는 중계기가 셸과 터미널 사이에서 동작합니다. tmux가 없어도 됩니다.
-- **tmux 안**: tmux 자체의 copy mode를 같은 키로 맞춥니다(`tmux/copy-mode.conf`). 중계기가 켜진 터미널에서 tmux를 실행하면, 키는 tmux로 넘어갑니다.
+- **tmux 안**: Alt+Shift+C가 같은 copy mode를 pane 위에 테두리 없는 팝업으로 정확히 겹쳐 띄웁니다(tmux 3.3 이상, `copymode` 설치 시). 커서와 키가 tmux 밖과 같습니다. 그 밖의 경우와 마우스 휠로 들어가는 copy mode는 tmux 자체 copy mode를 같은 키로 맞춘 것입니다(`tmux/copy-mode.conf`).
 - **WezTerm**: WezTerm 자체 copy mode를 같은 키로 맞추는 모듈이 들어 있습니다(`wezterm/`, 선택 사항).
 - **macOS**: iTerm2에 이미 있는 기능이라, tmux 설정만 설치합니다.
 
@@ -70,7 +74,7 @@ cd linux-terminal-copy-mode
 - **화면을 따라 그립니다.** 통과시키는 출력을 읽어 화면 모델을 따로 유지합니다. 넓은 문자(한글), 접힌 긴 줄, 대체 화면, 프롬프트 표식, 스크롤백 10만 줄을 기억합니다.
 - **Alt+Shift+C를 누르면** 터미널의 대체 화면에 그 모델을 그리고, 거기서 커서와 선택을 움직입니다. 나가면 터미널이 원래 화면을 스스로 되돌리므로, 화면·커서·스크롤백이 누르기 전과 똑같습니다. copy mode 동안 프로그램이 쓴 출력은 모아 두었다가 나갈 때 이어서 보냅니다.
 - **less나 vim 같은 전체 화면 프로그램 위에서는** 그 화면에 덮어 그리고, 나갈 때 모델로 화면을 다시 그립니다.
-- **tmux가 실행 중이면** 키를 그대로 넘깁니다. tmux의 copy mode가 처리합니다.
+- **tmux가 실행 중이면** 키를 그대로 넘깁니다. tmux 설정이 그 pane 위에 같은 copy mode를 팝업으로 띄웁니다. 팝업은 `tmux capture-pane`으로 pane 내용·색·기록을 받아 같은 화면 모델에 넣습니다. 보이는 화면을 먼저 띄우고(약 20~40ms), 기록은 이어서 붙입니다(10만 줄이면 약 0.2초).
 - **터미널은 여전히 실행 중인 프로그램을 압니다.** GNOME Terminal은 탭을 닫을 때 프로그램이 실행 중이면 경고합니다. 중계기 뒤에서도 이 경고가 그대로 뜹니다.
 - **실패해도 셸은 뜹니다.** 중계기가 시작하지 못하면 셸을 그대로 실행합니다. 화면 모델에 오류가 나면 그 터미널에서는 copy mode만 꺼지고 통과는 계속됩니다.
 
@@ -81,21 +85,27 @@ cd linux-terminal-copy-mode
 | 이름 | 기본값 | 뜻 |
 |---|---|---|
 | `copy-command` | 자동 | 복사한 텍스트를 표준 입력으로 받는 명령. 비워 두면 `wl-copy`, `xclip`, `xsel`, `pbcopy` 중 먼저 찾은 것을 쓰고, 없으면 터미널에 OSC 52로 보냅니다 |
-| `cursor-style` | `blinking-underline` | copy mode 커서 모양 (`block`, `underline`, `bar`, 앞에 `blinking-`) |
-| `cursor-colour` | `#ff8700` | copy mode 커서 색 |
+| `cursor-style` | `tee` | copy mode 커서 모양. `tee`는 위의 iTerm2 모양, 그 밖에 터미널 커서만 쓰는 `block`, `underline`, `bar` (앞에 `blinking-`) |
+| `cursor-colour` | `default` | copy mode 커서 색. `default`는 터미널 자체 커서 색 |
+| `cursor-colour-selecting` | `#c1deff` | 선택하는 동안의 커서 색 (iTerm2와 같은 하늘색) |
 | `selection-bg`, `selection-fg` | `yellow`, `black` | 선택 영역 색 (tmux 기본값과 같음). `#rrggbb`도 됩니다 |
 | `history-limit` | `100000` | 기억하는 스크롤백 줄 수 |
 | `passthrough` | `tmux` | 이 프로그램이 실행 중이면 키를 넘깁니다. 쉼표로 여러 개 |
 
 ## tmux
 
-tmux 3.2 이상에서 동작합니다(`[ ]`와 커서 변경은 3.3 이상). `install.sh`가 설정 파일에 넣는 것은 이 한 줄입니다.
+tmux 3.2 이상에서 동작합니다(팝업, `[ ]`, 커서 변경은 3.3 이상). `install.sh`가 설정 파일에 넣는 것은 이 한 줄입니다.
 
 ```tmux
 source-file -q "$HOME/.local/share/linux-terminal-copy-mode/tmux/copy-mode.conf"
 ```
 
-이미 실행 중인 tmux에는 `tmux source-file ~/.local/share/linux-terminal-copy-mode/tmux/copy-mode.conf`로 적용합니다. 복사는 `copy-command`로 가고, 이미 지정해 둔 `copy-command`가 있으면 그대로 둡니다. copy mode 커서는 `@copy_mode_cursor_style`, `@copy_mode_cursor_colour`로 바꿉니다.
+이미 실행 중인 tmux에는 `tmux source-file ~/.local/share/linux-terminal-copy-mode/tmux/copy-mode.conf`로 적용합니다.
+
+- Alt+Shift+C는 `copymode --tmux-open`을 실행해 pane과 같은 위치·크기의 테두리 없는 팝업(`display-popup -B`)에 copy mode를 띄웁니다. `copymode`는 PATH, 그다음 `~/.local/bin`에서 찾고, 없거나 tmux가 3.3보다 오래되었으면 tmux 자체 copy mode가 열립니다.
+- 팝업의 복사는 `~/.config/copymode/config`의 `copy-command`, 없으면 tmux의 `copy-command`로 가고, tmux 붙여넣기 버퍼에도 들어갑니다(tmux 자체 복사와 같음).
+- 커서 윗줄(overline)은 터미널이 지원한다고 tmux가 알아야 보입니다. 설정이 `terminal-features`에 `xterm*:overline`을 넣고, 설정을 읽은 뒤 붙은(attach) 클라이언트부터 적용됩니다. 그 전에 붙어 있던 클라이언트도 반전된 글자와 세로 막대는 보입니다.
+- tmux 자체 copy mode(마우스 휠로 들어갈 때 등)는 커서가 블록이고, `@copy_mode_cursor_style`, `@copy_mode_cursor_colour`로 바꿉니다. 복사는 tmux의 `copy-command`로 가고, 이미 지정해 둔 `copy-command`가 있으면 그대로 둡니다.
 
 ## 프롬프트 표식 (`[ ]` 이동용)
 
@@ -119,9 +129,10 @@ require('iterm2_copy_mode').apply(config)
 cargo test                            # 화면 모델, 키 해석, copy mode 동작
 bash tests/test-relay.sh              # 중계기: 가짜 터미널과 임시 tmux로 실제 키 입력과 화면 검증
 bash tests/test-relay-vte.sh          # 중계기를 GNOME Terminal의 엔진(VTE) 위에서 검증
-bash tests/test-model-vte.sh          # 화면 모델을 VTE와 같은 입력으로 비교 (고정 51건 + 무작위 300건)
+bash tests/test-model-vte.sh          # 화면 모델을 VTE와 같은 입력으로 비교 (고정 54건 + 무작위 300건)
 bash tests/test-install.sh            # 빈 홈 디렉터리에서 설치 → 사용 → 재설치 → 제거
-bash tests/test-tmux-copy-mode.sh     # tmux 설정: 임시 tmux 서버에서 실제 키 입력 검증
+bash tests/test-tmux-popup.sh         # tmux 안: 임시 tmux 서버에서 팝업 위치·화면·키·복사 검증
+bash tests/test-tmux-copy-mode.sh     # tmux 자체 copy mode: 임시 tmux 서버에서 실제 키 입력 검증
 bash tests/test-wezterm-copy-mode.sh  # WezTerm 모듈: wezterm show-keys로 키 설정 검증
 bash tests/bench.sh                   # 성능 측정 (통과/실패 없음)
 ```
@@ -140,11 +151,16 @@ bash tests/bench.sh                   # 성능 측정 (통과/실패 없음)
 | zsh 시작 (빈 설정, 가장 빠른 값) | 28.5ms | 32.1ms |
 | 메모리 (새 프롬프트 / 스크롤백 10만 줄) | — | 4.5MB / 18MB |
 
+tmux 안에서 Alt+Shift+C를 누른 뒤 팝업이 뜨기까지: 약 35ms(`tests/test-tmux-popup.sh`), 기록이 10만 줄인 pane에서도 약 20ms이고 기록은 약 0.2초 안에 이어 붙습니다.
+
 ## 알려진 제약
 
 - 탭 문자는 공백으로 복사됩니다(tmux와 같음). 터미널 자체의 마우스 선택은 탭을 그대로 복사합니다.
 - 줄 단위(V)로 복사하면 끝에 줄바꿈이 붙습니다(tmux와 같음).
-- copy mode 안에서 Enter는 복사가 아니라 다음 줄로 이동합니다(iTerm2와 같음). 복사는 y나 Alt+C로 합니다.
+- copy mode 안에서 Enter는 복사가 아니라 다음 줄로 이동합니다(iTerm2와 같음). 복사는 Alt+C, Ctrl+C, y로 합니다.
+- iTerm2에서 Ctrl+C는 copy mode를 나가기만 하지만, 여기서는 PC 습관대로 복사하고 나갑니다(선택이 없으면 나가기만 합니다).
+- tmux 팝업에서는 `[ ]`(프롬프트 이동)가 동작하지 않습니다. tmux가 프롬프트 표식을 `capture-pane`으로 넘겨주지 않기 때문입니다. tmux 자체 copy mode에서는 됩니다.
+- tmux 팝업은 누른 순간의 pane을 보여 주고(tmux copy mode와 같음), 터미널 창 크기가 바뀌면 닫힙니다.
 - 입력기가 Ctrl+Space를 한/영 전환에 쓰면 "선택 멈춤"이 동작하지 않습니다. Space를 다시 누르면 선택이 풀립니다.
 - Alt+Shift+C는 중계기(또는 tmux)가 가져가므로, 그 안의 프로그램은 이 키를 받지 못합니다.
 - Esc를 누른 직후 C를 아주 빠르게(같은 순간에 도착할 만큼) 치면 copy mode 키로 읽힐 수 있습니다. tmux도 같은 방식으로 Alt 키를 구분합니다.

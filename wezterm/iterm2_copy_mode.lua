@@ -102,6 +102,16 @@ function M.apply(config)
     act.ScrollToBottom,
     act.CopyMode 'Close',
   })
+  -- y, Alt-C, Ctrl-C and Ctrl-K copy the selection and leave; with nothing
+  -- selected they only leave, so the clipboard keeps what it had.
+  local copy = wezterm.action_callback(function(window, pane)
+    local selected = window:get_selection_text_for_pane(pane)
+    if selected ~= nil and selected ~= '' then
+      window:perform_action(copy_and_close, pane)
+    else
+      window:perform_action(close, pane)
+    end
+  end)
 
   -- Space and v toggle a character selection, as in iTerm2.
   local function toggle_selection(mode)
@@ -136,11 +146,11 @@ function M.apply(config)
     { mods = mod, key = 'C', action = close },
     { mods = 'NONE', key = 'Escape', action = close },
     { mods = 'NONE', key = 'q', action = close },
-    { mods = 'CTRL', key = 'c', action = close },
     { mods = 'CTRL', key = 'g', action = close },
-    { mods = 'NONE', key = 'y', action = copy_and_close },
-    { mods = 'CTRL', key = 'k', action = copy_and_close },
-    { mods = mod, key = 'c', action = copy_and_close },
+    { mods = 'NONE', key = 'y', action = copy },
+    { mods = 'CTRL', key = 'k', action = copy },
+    { mods = 'CTRL', key = 'c', action = copy },
+    { mods = mod, key = 'c', action = copy },
     { mods = 'NONE', key = 'Space', action = toggle_selection 'Cell' },
     { mods = 'NONE', key = 'v', action = toggle_selection 'Cell' },
     { mods = 'CTRL', key = 'Space', action = act.Multiple { act.ClearSelection, act.CopyMode 'ClearSelectionMode' } },

@@ -1,11 +1,15 @@
 #!/usr/bin/env bash
-# Acceptance tests for tmux/copy-mode.conf, the iTerm2-style copy mode keys.
+# Acceptance tests for tmux/copy-mode.conf, the iTerm2-style copy mode keys,
+# with tmux's own copy mode: what Alt-Shift-C opens where copymode is not
+# installed (tests/test-tmux-popup.sh covers the popup it opens otherwise),
+# and what the mouse wheel opens.
 #
 # A disposable tmux server on a socket inside a fresh temporary directory
 # sources the file, and a client attached through a pseudo-terminal types the
-# keys, so the caller's real sessions are never touched. copy-command is then
-# pointed at a stub that writes what it receives to a file, so the caller's
-# clipboard is never touched either.
+# keys, so the caller's real sessions are never touched. HOME is that
+# directory and PATH has no copymode. copy-command is then pointed at a stub
+# that writes what it receives to a file, so the caller's clipboard is never
+# touched either.
 
 set -uo pipefail
 
@@ -40,6 +44,9 @@ sock, conf, work = sys.argv[1:4]
 out = os.path.join(work, "copied")
 env = {k: v for k, v in os.environ.items() if not k.startswith("TMUX")}
 env["TERM"] = "xterm-256color"
+env["HOME"] = work
+env["PATH"] = os.pathsep.join(d for d in env.get("PATH", "/usr/bin:/bin").split(os.pathsep)
+                              if not os.path.exists(os.path.join(d, "copymode")))
 failures, checks = [], 0
 
 
@@ -182,6 +189,16 @@ keys(ALT_SHIFT_C, "g", "j", "0", "v", "$", CTRL_K)
 expect("C-k copies the selection", "out1", copied())
 
 reset()
+keys(ALT_SHIFT_C, "g", "0", "v", "$", "\x03")
+expect("C-c copies the selection, as Ctrl-C does on a PC desktop", "$ first one", copied())
+expect("C-c leaves copy mode", "0", fmt("#{pane_in_mode}"))
+for name, key in (("C-c", "\x03"), ("y", "y"), ("Alt-C", ALT_C), ("C-k", CTRL_K)):
+    reset()
+    keys(ALT_SHIFT_C, key)
+    expect(f"{name} with nothing selected just leaves", "0", fmt("#{pane_in_mode}"))
+    expect(f"and leaves the clipboard alone", None, copied(wait=0.3))
+
+reset()
 keys(ALT_SHIFT_C, "g", "l", "l", "l", "\r")
 expect("Return moves down one line", "1", fmt("#{copy_cursor_y}"))
 expect("Return moves to the start of the line", "0", fmt("#{copy_cursor_x}"))
@@ -200,10 +217,9 @@ if version_at_least(3, 3):
 
 if version_at_least(3, 3):
     seen = keys(ALT_SHIFT_C) + drain(0.3)
-    expect("copy mode cursor is a blinking underline", 3, (cursor_shapes(seen) or [None])[-1])
-    expect("copy mode cursor is orange", True, b"\x1b]12;rgb:ff/87/00" in seen)
+    expect("copy mode cursor is a steady block", 2, (cursor_shapes(seen) or [None])[-1])
+    expect("in the terminal's own colour", False, b"\x1b]12;" in seen)
     seen = keys("q") + drain(0.3)
-    expect("leaving resets the cursor colour", True, b"\x1b]112" in seen)
     expect("leaving restores the terminal's default cursor", 0, (cursor_shapes(seen) or [None])[-1])
 
     tm("set", "-g", "@copy_mode_cursor_style", "bar")
@@ -211,7 +227,8 @@ if version_at_least(3, 3):
     seen = keys(ALT_SHIFT_C) + drain(0.3)
     expect("@copy_mode_cursor_style picks the shape", 6, (cursor_shapes(seen) or [None])[-1])
     expect("@copy_mode_cursor_colour picks the colour", True, b"\x1b]12;rgb:00/ff/00" in seen)
-    keys("q")
+    seen = keys("q") + drain(0.3)
+    expect("leaving resets that colour", True, b"\x1b]112" in seen)
 
 os.kill(pid, signal.SIGTERM)
 os.waitpid(pid, 0)

@@ -5,15 +5,38 @@ use std::path::PathBuf;
 
 use crate::term::cell::{Color, Pen};
 
+/// How the copy mode cursor is drawn.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CursorStyle {
+    /// iTerm2's copy mode cursor, as far as a terminal can draw it: a bar
+    /// on the left edge of the character, a line over it and over the
+    /// character before it, and the character itself in reverse video.
+    Tee,
+    /// One of the terminal's own cursor shapes (DECSCUSR 0-6) and nothing
+    /// else.
+    Shape(u16),
+}
+
+impl CursorStyle {
+    /// The DECSCUSR shape of the terminal's cursor in this style.
+    pub fn decscusr(self) -> u16 {
+        match self {
+            CursorStyle::Tee => 6,
+            CursorStyle::Shape(n) => n,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Config {
     /// Shell command that receives the copied text on stdin. `None` picks
     /// the first clipboard tool that exists, then OSC 52.
     pub copy_command: Option<String>,
-    /// DECSCUSR value of the copy mode cursor.
-    pub cursor_style: u16,
-    /// OSC 12 colour of the copy mode cursor.
-    pub cursor_colour: String,
+    pub cursor_style: CursorStyle,
+    /// OSC 12 colour of the copy mode cursor; `None` keeps the terminal's.
+    pub cursor_colour: Option<String>,
+    /// Its colour while there is a selection (iTerm2 turns it light blue).
+    pub cursor_colour_selecting: Option<String>,
     pub selection: Pen,
     pub history: usize,
     /// Foreground programs that get the copy mode key themselves.
@@ -24,8 +47,9 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             copy_command: None,
-            cursor_style: 3,
-            cursor_colour: "#ff8700".into(),
+            cursor_style: CursorStyle::Tee,
+            cursor_colour: None,
+            cursor_colour_selecting: Some("#c1deff".into()),
             // tmux's default mode-style.
             selection: Pen { fg: Color::Idx(0), bg: Color::Idx(3), flags: 0 },
             history: 100_000,
@@ -34,9 +58,11 @@ impl Default for Config {
     }
 }
 
-/// tmux's names for cursor styles.
-pub fn parse_cursor_style(value: &str) -> Option<u16> {
-    Some(match value.trim() {
+/// `tee` (iTerm2's shape), or tmux's names for the terminal's own cursor
+/// shapes.
+pub fn parse_cursor_style(value: &str) -> Option<CursorStyle> {
+    Some(CursorStyle::Shape(match value.trim() {
+        "tee" | "iterm2" => return Some(CursorStyle::Tee),
         "default" => 0,
         "blinking-block" => 1,
         "block" => 2,
@@ -45,7 +71,7 @@ pub fn parse_cursor_style(value: &str) -> Option<u16> {
         "blinking-bar" => 5,
         "bar" => 6,
         other => other.parse().ok().filter(|n| *n <= 6)?,
-    })
+    }))
 }
 
 pub fn parse_color(value: &str) -> Option<Color> {
@@ -86,8 +112,17 @@ impl Config {
                 }
             }
             "cursor-colour" | "cursor-color" => {
-                if let Some(colour) = safe_colour(value) {
-                    self.cursor_colour = colour;
+                if value.is_empty() || value == "default" {
+                    self.cursor_colour = None;
+                } else if let Some(colour) = safe_colour(value) {
+                    self.cursor_colour = Some(colour);
+                }
+            }
+            "cursor-colour-selecting" | "cursor-color-selecting" => {
+                if value.is_empty() || value == "default" {
+                    self.cursor_colour_selecting = None;
+                } else if let Some(colour) = safe_colour(value) {
+                    self.cursor_colour_selecting = Some(colour);
                 }
             }
             "selection-fg" => {
@@ -137,11 +172,13 @@ impl Config {
         if let Some(text) = Config::path().and_then(|p| std::fs::read_to_string(p).ok()) {
             cfg.parse_file(&text);
         }
-        const KEYS: [&str; 8] = [
+        const KEYS: [&str; 10] = [
             "copy-command",
             "cursor-style",
             "cursor-colour",
             "cursor-color",
+            "cursor-colour-selecting",
+            "cursor-color-selecting",
             "selection-fg",
             "selection-bg",
             "history-limit",
@@ -169,8 +206,12 @@ mod tests {
              selection-bg = #0087af\nselection-fg = white\nhistory-limit = 5000\npassthrough = tmux, zellij\nbogus = 1\n",
         );
         assert_eq!(cfg.copy_command.as_deref(), Some("$HOME/bin/clip --x"));
-        assert_eq!(cfg.cursor_style, 6);
-        assert_eq!(cfg.cursor_colour, "#00ff00");
+        assert_eq!(cfg.cursor_style, CursorStyle::Shape(6));
+        assert_eq!(cfg.cursor_colour.as_deref(), Some("#00ff00"));
+        cfg.parse_file("cursor-style = tee\ncursor-colour = default\ncursor-colour-selecting = #112233\n");
+        assert_eq!(cfg.cursor_style, CursorStyle::Tee);
+        assert_eq!(cfg.cursor_colour, None);
+        assert_eq!(cfg.cursor_colour_selecting.as_deref(), Some("#112233"));
         assert_eq!(cfg.selection, Pen { fg: Color::Idx(7), bg: Color::Rgb(0, 0x87, 0xaf), flags: 0 });
         assert_eq!(cfg.history, 5000);
         assert_eq!(cfg.passthrough, ["tmux", "zellij"]);
@@ -180,11 +221,12 @@ mod tests {
     fn bad_values_keep_defaults() {
         let mut cfg = Config::default();
         cfg.parse_file("cursor-style = wobbly\ncursor-colour = red\x07oops\nselection-bg = nope\nhistory-limit = many\n");
-        assert_eq!(cfg.cursor_style, 3);
-        assert_eq!(cfg.cursor_colour, "#ff8700");
+        assert_eq!(cfg.cursor_style, CursorStyle::Tee);
+        assert_eq!(cfg.cursor_colour, None);
+        assert_eq!(cfg.cursor_colour_selecting.as_deref(), Some("#c1deff"));
         assert_eq!(cfg.selection.bg, Color::Idx(3));
         assert_eq!(cfg.history, 100_000);
         assert_eq!(parse_color("colour208"), Some(Color::Idx(208)));
-        assert_eq!(parse_cursor_style("4"), Some(4));
+        assert_eq!(parse_cursor_style("4"), Some(CursorStyle::Shape(4)));
     }
 }

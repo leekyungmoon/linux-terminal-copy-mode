@@ -76,6 +76,25 @@ pub fn copy(cfg: &Config, text: String, to_terminal: &mut Vec<u8>) {
     }
 }
 
+/// Copy `text` with the copy command (or the first clipboard tool found)
+/// and wait for it; false when there is none or it failed. The command runs
+/// in a session of its own, so that a tool that stays behind to serve the
+/// selection outlives the caller.
+pub fn copy_wait(cfg: &Config, text: &str) -> bool {
+    let Some(command) = cfg.copy_command.clone().or_else(|| default_tool().map(str::to_string)) else {
+        return false;
+    };
+    let mut command_line = Command::new("/bin/sh");
+    command_line.arg("-c").arg(&command).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let Ok(mut child) = crate::tmux::detached(&mut command_line).spawn() else {
+        return false;
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    child.wait().map_or(false, |status| status.success())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

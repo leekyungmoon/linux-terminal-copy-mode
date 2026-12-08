@@ -40,9 +40,11 @@ esac
 
 expect "${mod}-Shift-C enters copy mode" "mods = '${mod}', key = 'C', action = act.EmitEvent" "${keys}"
 expect "${mod}-Shift-C leaves copy mode" "mods = '${mod}', key = 'C', action = act.Multiple\\{ \\{ EmitEvent .*'Close'" "${copy}"
-expect "${mod}-C copies and leaves" "mods = '${mod}', key = 'c', action = act.Multiple\\{ \\{ EmitEvent .*CopyTo" "${copy}"
-expect "y copies and leaves" "mods = 'NONE', key = 'y', action = act.Multiple\\{ \\{ EmitEvent .*CopyTo" "${copy}"
-expect "C-k copies and leaves" "mods = 'CTRL', key = 'k', action = act.Multiple\\{ \\{ EmitEvent .*CopyTo" "${copy}"
+# These four are a callback (copy when something is selected, else leave).
+expect "${mod}-C copies and leaves" "mods = '${mod}', key = 'c', action = act.EmitEvent" "${copy}"
+expect "y copies and leaves" "mods = 'NONE', key = 'y', action = act.EmitEvent" "${copy}"
+expect "C-k copies and leaves" "mods = 'CTRL', key = 'k', action = act.EmitEvent" "${copy}"
+expect "C-c copies and leaves" "mods = 'CTRL', key = 'c', action = act.EmitEvent" "${copy}"
 expect "Esc leaves and restores the cursor" "mods = 'NONE', key = 'Escape', action = act.Multiple\\{ \\{ EmitEvent .*'Close'" "${copy}"
 expect "Space toggles the selection" "mods = 'NONE', key = 'phys:Space', action = act.EmitEvent" "${copy}"
 expect "v toggles the selection" "mods = 'NONE', key = 'v', action = act.EmitEvent" "${copy}"

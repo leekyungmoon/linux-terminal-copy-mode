@@ -285,8 +285,11 @@ if subprocess.run(["sh", "-c", "command -v tmux"], capture_output=True).returnco
     sock = os.path.join(work, "t.sock")
     tmux = lambda *a: subprocess.run(["tmux", "-S", sock, *a], capture_output=True, text=True, env=env)
     tmux("-f", tmuxconf, "new-session", "-d", "-s", "t", "sleep 30")
-    expect("tmux loads the installed keys", "copy-mode", tmux("list-keys", "-T", "root", "M-C").stdout.split()[-1:] and
-           tmux("list-keys", "-T", "root", "M-C").stdout.split()[-1])
+    binding = tmux("list-keys", "-T", "root", "M-C").stdout
+    # Alt-Shift-C opens copymode in a popup over the pane (tmux 3.3 and
+    # later), with tmux's own copy mode where copymode is not found.
+    expect("tmux loads the installed keys", (True, True), ("--tmux-open" in binding or "copy-mode" in binding.split()[-1:],
+                                                       "copy-mode" in binding))
     expect("and keeps the user's own settings", "on", tmux("show", "-gv", "mouse").stdout.strip())
     tmux("kill-server")
 
