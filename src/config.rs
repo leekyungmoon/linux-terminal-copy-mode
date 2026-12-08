@@ -8,8 +8,12 @@ use crate::term::cell::{Color, Pen};
 /// How the copy mode cursor is drawn.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CursorStyle {
-    /// iTerm2's copy mode cursor, as far as a terminal can draw it: a bar
-    /// on the left edge of the character, a line over it and over the
+    /// iTerm2's copy mode cursor, as far as cells can draw it: its triangle
+    /// on the line above, pointing down at the left edge of the character,
+    /// the terminal's bar on that edge, and the character itself in
+    /// reverse video.
+    Iterm2,
+    /// A bar on the left edge of the character, a line over it and over the
     /// character before it, and the character itself in reverse video.
     Tee,
     /// One of the terminal's own cursor shapes (DECSCUSR 0-6) and nothing
@@ -21,7 +25,7 @@ impl CursorStyle {
     /// The DECSCUSR shape of the terminal's cursor in this style.
     pub fn decscusr(self) -> u16 {
         match self {
-            CursorStyle::Tee => 6,
+            CursorStyle::Iterm2 | CursorStyle::Tee => 6,
             CursorStyle::Shape(n) => n,
         }
     }
@@ -47,7 +51,7 @@ impl Default for Config {
     fn default() -> Config {
         Config {
             copy_command: None,
-            cursor_style: CursorStyle::Tee,
+            cursor_style: CursorStyle::Iterm2,
             cursor_colour: None,
             cursor_colour_selecting: Some("#c1deff".into()),
             // tmux's default mode-style.
@@ -58,11 +62,12 @@ impl Default for Config {
     }
 }
 
-/// `tee` (iTerm2's shape), or tmux's names for the terminal's own cursor
-/// shapes.
+/// `iterm2` (iTerm2's shape), `tee`, or tmux's names for the terminal's own
+/// cursor shapes.
 pub fn parse_cursor_style(value: &str) -> Option<CursorStyle> {
     Some(CursorStyle::Shape(match value.trim() {
-        "tee" | "iterm2" => return Some(CursorStyle::Tee),
+        "iterm2" => return Some(CursorStyle::Iterm2),
+        "tee" => return Some(CursorStyle::Tee),
         "default" => 0,
         "blinking-block" => 1,
         "block" => 2,
@@ -210,6 +215,8 @@ mod tests {
         assert_eq!(cfg.cursor_colour.as_deref(), Some("#00ff00"));
         cfg.parse_file("cursor-style = tee\ncursor-colour = default\ncursor-colour-selecting = #112233\n");
         assert_eq!(cfg.cursor_style, CursorStyle::Tee);
+        cfg.parse_file("cursor-style = iterm2\n");
+        assert_eq!(cfg.cursor_style, CursorStyle::Iterm2);
         assert_eq!(cfg.cursor_colour, None);
         assert_eq!(cfg.cursor_colour_selecting.as_deref(), Some("#112233"));
         assert_eq!(cfg.selection, Pen { fg: Color::Idx(7), bg: Color::Rgb(0, 0x87, 0xaf), flags: 0 });
@@ -221,7 +228,7 @@ mod tests {
     fn bad_values_keep_defaults() {
         let mut cfg = Config::default();
         cfg.parse_file("cursor-style = wobbly\ncursor-colour = red\x07oops\nselection-bg = nope\nhistory-limit = many\n");
-        assert_eq!(cfg.cursor_style, CursorStyle::Tee);
+        assert_eq!(cfg.cursor_style, CursorStyle::Iterm2);
         assert_eq!(cfg.cursor_colour, None);
         assert_eq!(cfg.cursor_colour_selecting.as_deref(), Some("#c1deff"));
         assert_eq!(cfg.selection.bg, Color::Idx(3));

@@ -28,7 +28,7 @@ tmux의 vi 키도 그대로 됩니다: `e` `W` `B` `E`(단어), Ctrl+U/D(반 화
 
 ### 커서
 
-iTerm2의 copy mode 커서는 두 칸 너비의 역삼각형과 글자 왼쪽 세로 막대입니다. 터미널은 커서를 블록·밑줄·막대로만 그리므로, 여기서는 같은 윤곽을 글자 속성으로 그립니다: 글자 왼쪽의 세로 막대(터미널 커서), 그 글자와 앞 글자 위의 가로줄, 그리고 글자 자체를 반전해 눈에 띄게 합니다. 선택하는 동안에는 iTerm2처럼 하늘색(`#c1deff`)으로 바뀝니다. `cursor-style`로 블록·밑줄·막대로 바꿀 수 있습니다.
+iTerm2의 copy mode 커서는 두 칸 너비의 흰 역삼각형과 글자 왼쪽 세로 막대입니다. 터미널은 커서를 블록·밑줄·막대로만 그리므로, 여기서는 그 삼각형을 커서 **윗줄**에 삼각형 문자(◥◤, 터미널이 칸에 꽉 차게 그림)로 그려 커서 글자의 왼쪽 가장자리를 가리키게 하고, 그 가장자리에 터미널의 세로 막대 커서를 두고, 커서 글자는 반전해 눈에 띄게 합니다. 커서 글자는 가리지 않고, 커서가 있는 동안 윗줄 두 칸만 가립니다(움직이면 다시 보임). 화면 맨 윗줄에서는 삼각형 없이 반전만 합니다. 선택하는 동안에는 iTerm2처럼 하늘색(`#c1deff`)으로 바뀝니다. `cursor-style`로 다른 모양을 고를 수 있습니다.
 
 ## 어디서 동작하나
 
@@ -85,7 +85,7 @@ cd linux-terminal-copy-mode
 | 이름 | 기본값 | 뜻 |
 |---|---|---|
 | `copy-command` | 자동 | 복사한 텍스트를 표준 입력으로 받는 명령. 비워 두면 `wl-copy`, `xclip`, `xsel`, `pbcopy` 중 먼저 찾은 것을 쓰고, 없으면 터미널에 OSC 52로 보냅니다 |
-| `cursor-style` | `tee` | copy mode 커서 모양. `tee`는 위의 iTerm2 모양, 그 밖에 터미널 커서만 쓰는 `block`, `underline`, `bar` (앞에 `blinking-`) |
+| `cursor-style` | `iterm2` | copy mode 커서 모양. `iterm2`는 위의 모양, `tee`는 윗줄 대신 커서 글자와 앞 글자 위에 가로줄(overline), 그 밖에 터미널 커서만 쓰는 `block`, `underline`, `bar` (앞에 `blinking-`) |
 | `cursor-colour` | `default` | copy mode 커서 색. `default`는 터미널 자체 커서 색 |
 | `cursor-colour-selecting` | `#c1deff` | 선택하는 동안의 커서 색 (iTerm2와 같은 하늘색) |
 | `selection-bg`, `selection-fg` | `yellow`, `black` | 선택 영역 색 (tmux 기본값과 같음). `#rrggbb`도 됩니다 |
@@ -104,7 +104,7 @@ source-file -q "$HOME/.local/share/linux-terminal-copy-mode/tmux/copy-mode.conf"
 
 - Alt+Shift+C는 `copymode --tmux-open`을 실행해 pane과 같은 위치·크기의 테두리 없는 팝업(`display-popup -B`)에 copy mode를 띄웁니다. `copymode`는 PATH, 그다음 `~/.local/bin`에서 찾고, 없거나 tmux가 3.3보다 오래되었으면 tmux 자체 copy mode가 열립니다.
 - 팝업의 복사는 `~/.config/copymode/config`의 `copy-command`, 없으면 tmux의 `copy-command`로 가고, tmux 붙여넣기 버퍼에도 들어갑니다(tmux 자체 복사와 같음).
-- 커서 윗줄(overline)은 터미널이 지원한다고 tmux가 알아야 보입니다. 설정이 `terminal-features`에 `xterm*:overline`을 넣고, 설정을 읽은 뒤 붙은(attach) 클라이언트부터 적용됩니다. 그 전에 붙어 있던 클라이언트도 반전된 글자와 세로 막대는 보입니다.
+- 기본 커서(`iterm2`)는 보통 문자와 반전만 써서 tmux를 그대로 통과합니다. `tee` 모양의 가로줄(overline)은 tmux가 터미널이 지원한다고 알아야 보여서, 설정이 `terminal-features`에 `xterm*:overline`을 넣습니다(설정을 읽은 뒤 붙은 클라이언트부터).
 - tmux 자체 copy mode(마우스 휠로 들어갈 때 등)는 커서가 블록이고, `@copy_mode_cursor_style`, `@copy_mode_cursor_colour`로 바꿉니다. 복사는 tmux의 `copy-command`로 가고, 이미 지정해 둔 `copy-command`가 있으면 그대로 둡니다.
 
 ## 프롬프트 표식 (`[ ]` 이동용)

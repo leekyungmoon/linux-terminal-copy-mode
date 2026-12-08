@@ -124,8 +124,17 @@ def copied(seconds=3.0):
     return None
 
 
-def without_corner(lines):
-    """Copy mode shows its position in the history over the top right corner."""
+def without_corner(lines, like=None):
+    """Copy mode shows its position in the history over the top right corner.
+    With `like` (the screen before copy mode), the cursor's triangle on the
+    line above it gives back the two characters it covers."""
+    lines = list(lines)
+    if like is not None:
+        for i, line in enumerate(lines):
+            if "\u25e4" in line:
+                was = like[i] if i < len(like) else ""
+                lines[i] = "".join((was[k] if k < len(was) else " ") if c in "\u25e5\u25e4" else c
+                                   for k, c in enumerate(line)).rstrip()
     return [lines[0][:COLS - 16].rstrip()] + lines[1:]
 
 
@@ -141,7 +150,8 @@ expect("at the prompt the terminal's own child is in the foreground", child, os.
 
 type_("\x1bC")
 during = settle()
-expect("copy mode shows the screen as it was", without_corner(before["text"]), without_corner(during["text"]))
+expect("copy mode shows the screen as it was", without_corner(before["text"]), without_corner(during["text"], before["text"]))
+expect("with iTerm2's triangle on the line above the cursor", True, "\u25e5\u25e4" in during["text"][-2])
 expect("and its place in the history", True, during["text"][0].endswith("]") and "[0/" in during["text"][0])
 expect("with the cursor in the same column", before["cursor"][0], during["cursor"][0])
 

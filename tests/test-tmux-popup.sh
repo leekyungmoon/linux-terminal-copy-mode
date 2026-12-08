@@ -161,12 +161,20 @@ x0, y0, w, h = (int(n) for n in tm("display", "-p", "-t", pane, "#{pane_left} #{
 ALT_SHIFT_C, ESC = "\x1bC", "\x1b"
 
 
-def region(rows, indicator=False):
+def region(rows, indicator=False, like=None):
     """The pane's part of the screen; with `indicator`, without copy mode's
-    position indicator ([n/m], as tmux shows it) at the top right."""
+    position indicator ([n/m], as tmux shows it) at the top right; with
+    `like` (the pane before), the cursor's triangle on the line above it
+    gives back the two characters it covers."""
     got = [row[x0:x0 + w].rstrip() if len(row) > x0 else "" for row in rows[y0:y0 + h]]
     if indicator and got:
         got[0] = re.sub(r"\s*\[\d+/\d+\]$", "", got[0])
+    if like is not None:
+        for i, line in enumerate(got):
+            if "\u25e4" in line:
+                was = like[i] if i < len(like) else ""
+                got[i] = "".join((was[k] if k < len(was) else " ") if c in "\u25e5\u25e4" else c
+                                 for k, c in enumerate(line)).rstrip()
     return got
 
 
@@ -182,11 +190,12 @@ opened_after = time.time() - start
 seen += drain(0.3)
 expect("Alt-Shift-C opens copymode, not tmux's copy mode", "0", tm("display", "-p", "-t", pane, "#{pane_in_mode}"))
 expect("its cursor is a steady bar", 6, (shapes(seen) or [None])[-1])
-expect("with a line over the cursor and the character before it (overline)", True,
-       re.search(rb"\x1b\[[0-9;]*\b53m", seen) is not None)
+expect("with iTerm2's triangle on the line above (the glyphs pass through tmux)", True,
+       "\u25e5\u25e4".encode() in seen or ("\u25e5".encode() in seen and "\u25e4".encode() in seen))
 expect("and the character under it reversed", True, re.search(rb"\x1b\[[0-9;]*\b7m", seen) is not None)
 now = screen()["rows"]
-expect("the popup shows the pane exactly where it is", region(before), region(now, indicator=True))
+expect("the triangle sits over the cursor's left edge", "\u25e5\u25e4", region(now)[h - 2][1:3])
+expect("the popup shows the pane exactly where it is", region(before), region(now, indicator=True, like=region(before)))
 expect("the other pane is left as it is", [r[:x0 - 1] for r in before[:h]], [r[:x0 - 1] for r in now[:h]])
 expect("the cursor starts where the pane's was", (h - 1, 2), cursor())
 
@@ -237,7 +246,7 @@ keys(ALT_SHIFT_C, settle=0.0)
 until(rb"\x1b\[6 q")
 drain(0.3)
 expect("with the status line at the top, the popup still lies over the pane",
-       region(before), region(screen()["rows"], indicator=True))
+       region(before), region(screen()["rows"], indicator=True, like=region(before)))
 keys(ESC, settle=0.3)
 tm("set", "-g", "status-position", "bottom")
 drain(0.3)

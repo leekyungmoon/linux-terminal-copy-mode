@@ -3,7 +3,7 @@
 
 use crate::config::{parse_color, Config, CursorStyle};
 use crate::input::Key;
-use crate::term::cell::{attr, Cell, Color, Row};
+use crate::term::cell::{attr, Cell, Color, Pen, Row};
 use crate::term::State;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -883,7 +883,7 @@ impl CopyMode {
         self.label(&mut out[0], self.cols.saturating_sub(place.len()), &place, cfg);
         let mut cursor = (self.cy - self.top, self.cx);
         let bottom = self.rows - 1;
-        let mut tee = cfg.cursor_style == CursorStyle::Tee;
+        let mut drawn = cfg.cursor_style;
         match &self.pending {
             Pending::Search { forward, text } => {
                 let prompt = format!("{}{}", if *forward { '/' } else { '?' }, text);
@@ -891,7 +891,7 @@ impl CopyMode {
                 let width = self.label(&mut out[bottom], 0, &prompt, cfg);
                 cursor = (bottom, width.min(self.cols - 1));
                 // Typing a search: a plain bar where the next letter goes.
-                tee = false;
+                drawn = CursorStyle::Shape(6);
             }
             _ => {
                 if let Some(message) = &self.message {
@@ -903,8 +903,15 @@ impl CopyMode {
             }
         }
         let selecting = self.sel.is_some();
-        if tee {
-            self.tee(&mut out[cursor.0], cursor.1, selecting, cfg);
+        match drawn {
+            CursorStyle::Iterm2 => {
+                self.reverse(&mut out[cursor.0], cursor.1, selecting, cfg);
+                if cursor.0 > 0 {
+                    self.triangle(&mut out[cursor.0 - 1], cursor.1, selecting, cfg);
+                }
+            }
+            CursorStyle::Tee => self.tee(&mut out[cursor.0], cursor.1, selecting, cfg),
+            CursorStyle::Shape(_) => {}
         }
         Frame {
             rows: out,
@@ -914,12 +921,9 @@ impl CopyMode {
         }
     }
 
-    /// iTerm2's copy mode cursor, drawn with what every terminal has: the
-    /// character under the cursor in reverse video (in the selecting colour
-    /// while there is a selection), and a line over it and over the
-    /// character before it. The terminal's own cursor, a bar on the left
-    /// edge of the character, completes the T.
-    fn tee(&self, row: &mut Row, col: usize, selecting: bool, cfg: &Config) {
+    /// The character under the cursor (both halves of a wide one) in reverse
+    /// video, or in the selecting colour while there is a selection.
+    fn reverse(&self, row: &mut Row, col: usize, selecting: bool, cfg: &Config) {
         if col >= self.cols {
             return;
         }
@@ -937,6 +941,43 @@ impl CopyMode {
                 }
                 None => cell.pen.flags ^= attr::INVERSE,
             }
+        }
+    }
+
+    /// iTerm2's triangle, on the line above the cursor: ◥ and ◤ side by
+    /// side, pointing down at the left edge of the character (only ◤ in the
+    /// first column). The two characters under it come back when the cursor
+    /// moves on. The terminal draws these triangles itself, filling the cell.
+    fn triangle(&self, row: &mut Row, col: usize, selecting: bool, cfg: &Config) {
+        if col >= self.cols {
+            return;
+        }
+        let colour = if selecting { &cfg.cursor_colour_selecting } else { &cfg.cursor_colour };
+        let fg = colour.as_deref().and_then(parse_color).unwrap_or(Color::Default);
+        let from = col.saturating_sub(1);
+        if row.cells.len() < col + 1 {
+            row.cells.resize(col + 1, Cell::BLANK);
+        }
+        row.split_wide(from);
+        row.split_wide(col + 1);
+        for x in from..=col {
+            let under = row.cells[x].pen;
+            let bg = if under.flags & attr::INVERSE != 0 { Color::Default } else { under.bg };
+            let glyph = if x < col { '\u{25e5}' } else { '\u{25e4}' };
+            row.put(x, Cell { c: glyph, pen: Pen { fg, bg, flags: 0 }, width: 1 });
+        }
+    }
+
+    /// The tee cursor: the character reversed (see [`reverse`]) and a line
+    /// over it and over the character before it. The terminal's own cursor,
+    /// a bar on the left edge of the character, completes the T.
+    fn tee(&self, row: &mut Row, col: usize, selecting: bool, cfg: &Config) {
+        if col >= self.cols {
+            return;
+        }
+        self.reverse(row, col, selecting, cfg);
+        let width = if row.cells[col].width == 2 && col + 1 < self.cols { 2 } else { 1 };
+        for cell in &mut row.cells[col..col + width] {
             cell.pen.flags |= attr::OVERLINE;
         }
         if col == 0 {
@@ -1268,9 +1309,58 @@ mod tests {
 
     #[test]
     fn the_cursor_is_drawn_as_in_iterm2() {
+        // iTerm2's triangle on the line above, pointing down at the left edge
+        // of the character, which is reversed; the terminal's bar on that edge.
+        let (t, mut cm) = setup(3, 10, b"abcd\r\n$ ab\r\nx");
+        keys(&mut cm, &t, "gjll");
+        let cfg = Config::default();
+        let f = cm.frame(&t.st, &cfg);
+        assert_eq!((f.cursor, f.shape, f.colour.clone()), ((1, 2), 6, None));
+        assert_eq!(f.rows[0].text(0, 4), "a\u{25e5}\u{25e4}d");
+        assert_eq!(f.rows[0].cells[1].pen, Pen::default());
+        assert_eq!(f.rows[1].cells[2].pen.flags, attr::INVERSE);
+        assert_eq!(f.rows[1].cells[1].pen.flags, 0);
+        // While selecting, the triangle and the character turn light blue.
+        keys(&mut cm, &t, "v");
+        let f = cm.frame(&t.st, &cfg);
+        assert_eq!(f.colour.as_deref(), Some("#c1deff"));
+        assert_eq!(f.rows[0].cells[2].pen.fg, Color::Rgb(0xc1, 0xde, 0xff));
+        let cell = f.rows[1].cells[2];
+        assert_eq!((cell.pen.bg, cell.pen.fg), (Color::Rgb(0xc1, 0xde, 0xff), Color::Rgb(0, 0, 0)));
+        // In the first column, half the triangle; on the top line, none.
+        keys(&mut cm, &t, "v0");
+        let f = cm.frame(&t.st, &cfg);
+        assert_eq!(f.rows[0].text(0, 4), "\u{25e4}bcd");
+        keys(&mut cm, &t, "k");
+        let f = cm.frame(&t.st, &cfg);
+        assert_eq!(f.cursor, (0, 0));
+        assert_eq!(f.rows[0].cells[0].pen.flags, attr::INVERSE);
+        assert!(f.rows.iter().all(|r| !r.text(0, 10).contains('\u{25e4}')));
+        // A wide character above gives way to spaces rather than half of it
+        // showing; one under the cursor is reversed whole.
+        let (t, mut cm) = setup(3, 20, "가나다\r\nab한글".as_bytes());
+        keys(&mut cm, &t, "gjll");
+        let f = cm.frame(&t.st, &cfg);
+        assert_eq!(f.rows[0].text(0, 6), " \u{25e5}\u{25e4} 다");
+        assert_eq!((f.rows[1].cells[2].pen.flags, f.rows[1].cells[3].pen.flags), (attr::INVERSE, attr::INVERSE));
+        // Past the end of the text the empty cell shows the cursor too.
+        let (t, mut cm) = setup(3, 20, b"ab\r\nabcdefgh");
+        keys(&mut cm, &t, "g0jllllllk");
+        let f = cm.frame(&t.st, &cfg);
+        assert_eq!(f.cursor, (0, 6));
+        assert_eq!(f.rows[0].cells[6].pen.flags, attr::INVERSE);
+        // Another cursor style draws nothing in the cells.
+        let cfg = Config { cursor_style: CursorStyle::Shape(2), ..Config::default() };
+        let f = cm.frame(&t.st, &cfg);
+        assert!(f.rows.iter().all(|r| r.cells.iter().all(|c| c.pen.flags == 0)));
+        assert_eq!(f.shape, 2);
+    }
+
+    #[test]
+    fn the_tee_cursor() {
         let (t, mut cm) = setup(3, 10, b"$ ab\r\nx");
         keys(&mut cm, &t, "gll");
-        let cfg = Config::default();
+        let cfg = Config { cursor_style: CursorStyle::Tee, ..Config::default() };
         let f = cm.frame(&t.st, &cfg);
         assert_eq!((f.cursor, f.shape, f.colour.clone()), ((0, 2), 6, None));
         let flags: Vec<u16> = f.rows[0].cells.iter().map(|c| c.pen.flags).collect();

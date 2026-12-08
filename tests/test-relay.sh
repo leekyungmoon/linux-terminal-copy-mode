@@ -227,12 +227,15 @@ t.type(b"printf 'alpha beta\\ngamma delta\\n'\r")
 t.until(b"gamma delta\r\n$ ")
 seen = t.type(ALT_SHIFT_C, 0.4)
 expect_in("Alt-Shift-C switches to the alternate screen", ENTER_ALT, seen)
-# iTerm2's copy mode cursor as cells can draw it: the terminal's bar on the
-# left edge of the character, a line over that character and the one before
-# it, and the character in reverse video. Here the cursor is just after "$ ".
+# iTerm2's copy mode cursor as cells can draw it: its triangle on the line
+# above (the terminal draws the glyphs filling the cells), pointing down at
+# the left edge of the character, the terminal's bar on that edge, and the
+# character in reverse video. Here the cursor is just after "$ ", under
+# "gamma delta".
 expect_in("the copy mode cursor is a steady bar", b"\x1b[6 q", seen)
 expect_in("in the terminal's own colour", b"\x1b]112\x07", seen)
-expect_in("with a line over it and the character before, itself reversed", b"$\x1b[0;53m \x1b[0;7;53m ", seen)
+expect_in("iTerm2's triangle on the line above", "g\u25e5\x1b[3G\u25e4\x1b[4Gma delta".encode(), seen)
+expect_in("and the character under the cursor reversed", b"$ \x1b[0;7m ", seen)
 expect_in("copy mode shows the text", b"alpha beta", seen)
 expect_in("and where it is in the history", b"[0/0]", seen)
 expect("the child was not sent the key", b"", t.type(b"", 0.1))
@@ -243,7 +246,8 @@ expect_in("leaving gives the terminal's own cursor back", b"\x1b[0 q", seen)
 t.type(ALT_SHIFT_C, 0.3)
 seen = t.type(b"v", 0.3)
 expect_in("selecting turns the cursor light blue, as in iTerm2", b"\x1b]12;#c1deff\x07", seen)
-expect_in("and the character under it", b";53;38;2;0;0;0;48;2;193;222;255m", seen)
+expect_in("the triangle too", "\x1b[0;38;2;193;222;255m\u25e5".encode(), seen)
+expect_in("and the character under it", b"\x1b[0;38;2;0;0;0;48;2;193;222;255m", seen)
 seen = t.type(b"v", 0.3)
 expect_in("dropping the selection gives the cursor its colour back", b"\x1b]112\x07", seen)
 t.type(ESC, 0.3)
@@ -369,7 +373,7 @@ t.until(b"line-300\r\n")
 seen = t.type(ALT_SHIFT_C, 0.4)
 expect_in("the history size is shown", b"[0/291]", seen)
 seen = t.type(b"g", 0.3)
-expect_in("g goes to the top of the history", b"\x1b[1;1H\x1b[0;7;53ml\x1b[0mine-1 ", seen)
+expect_in("g goes to the top of the history", b"\x1b[1;1H\x1b[0;7ml\x1b[0mine-1 ", seen)
 expect_in("and shows how far up that is", b"[291/291]", seen)
 t.type(b"V", 0.2)
 t.type(b"y", 0.4)
@@ -500,13 +504,23 @@ expect_in("with tmux in the foreground the key goes through", b"^[C", seen)
 expect_not_in("and the relay stays out of it", ENTER_ALT, seen)
 t.close()
 
-# The real thing: tmux inside the relay, with the tmux half of this repository.
+# The real thing: tmux inside the relay, with the tmux half of this repository,
+# which opens copymode (this build, found on PATH; HOME has none) in a popup
+# over the pane.
 inner = os.path.join(work, "inner.sock")
 conf = os.path.join(work, "inner.conf")
 with open(conf, "w") as f:
     f.write("set -s escape-time 0\nsource-file '%s/tmux/copy-mode.conf'\nset -s copy-command \"%s\"\n"
             % (repo, ENV["COPYMODE_COPY_COMMAND"]))
-t = relay(["tmux", "-S", inner, "-f", conf, "new-session", "-s", "in", "sh", "-c", "echo inside-tmux; exec cat"], rows=12, cols=60)
+inner_bin = os.path.join(work, "inner-bin")
+os.makedirs(os.path.join(work, "inner-home"), exist_ok=True)
+os.makedirs(inner_bin, exist_ok=True)
+os.symlink(binary, os.path.join(inner_bin, "copymode"))
+inner_env = dict(ENV, HOME=os.path.join(work, "inner-home"),
+                 PATH=os.pathsep.join([inner_bin] + [d for d in ENV.get("PATH", "/usr/bin:/bin").split(os.pathsep)
+                                                     if not os.path.exists(os.path.join(d, "copymode"))]))
+t = relay(["tmux", "-S", inner, "-f", conf, "new-session", "-s", "in", "sh", "-c", "echo inside-tmux; exec cat"],
+          rows=12, cols=60, env=inner_env)
 t.until(b"inside-tmux")
 t.read(0.5)
 
@@ -515,13 +529,14 @@ def inner_tmux(*args):
     return subprocess.run(["tmux", "-S", inner, *args], capture_output=True, text=True, env=ENV).stdout.strip()
 
 
-seen = t.type(ALT_SHIFT_C, 0.6)
-expect("inside the relay, Alt-Shift-C opens tmux's copy mode", "1", inner_tmux("display", "-p", "-t", "in", "#{pane_in_mode}"))
+seen = t.type(ALT_SHIFT_C, 0.8)
+expect_in("inside the relay, Alt-Shift-C reaches tmux, which opens copymode over the pane", b"\x1b[6 q", seen)
+expect("not tmux's own copy mode", "0", inner_tmux("display", "-p", "-t", "in", "#{pane_in_mode}"))
 # One key at a time: tmux takes keys that arrive in a burst for a paste.
 for key in (b"g", b"0", b"v", b"$"):
     t.type(key, 0.15)
 t.type(b"y", 0.5)
-expect("and tmux copies", "inside-tmux", (copied() or "").rstrip("\n"))
+expect("and copies", "inside-tmux", (copied() or "").rstrip("\n"))
 inner_tmux("kill-server")
 t.close()
 
@@ -608,15 +623,25 @@ keys("\x1bC")
 during = settle()
 
 
-def strip(text):
+def strip(text, like=None):
     """A screen without the top right corner, where copy mode shows the
-    position in the history over whatever is there."""
+    position in the history over whatever is there. With `like` (the screen
+    before copy mode), the cursor's triangle on the line above it gives the
+    two characters it covers back."""
     lines = text.split("\n")
+    if like is not None:
+        old = like.split("\n")
+        for i, line in enumerate(lines):
+            if "\u25e4" in line:
+                was = old[i] if i < len(old) else ""
+                lines[i] = "".join((was[k] if k < len(was) else " ") if c in "\u25e5\u25e4" else c
+                                   for k, c in enumerate(line))
     return "\n".join([lines[0][:55].rstrip()] + [line.rstrip() for line in lines[1:]])
 
 
 expect_in("copy mode shows its position in the corner", "[0/0]", during[0].split("\n")[0])
-expect("entering copy mode shows the same picture", strip(before[0]), strip(during[0]))
+expect("entering copy mode shows the same picture", strip(before[0]), strip(during[0], before[0]))
+expect_in("with iTerm2's triangle over the cursor's left edge", "\u25e5\u25e4", during[0])
 expect("with the cursor where it was", before[1], during[1])
 expect("the terminal is on its alternate screen", "1", tm("display", "-p", "-t", "t", "#{alternate_on}"))
 keys("kkgG")
@@ -636,7 +661,7 @@ before = settle()
 expect_in("less shows the document", "document line 4 ", before[0])
 keys("\x1bC")
 during = settle()
-expect("copy mode over less shows its screen", strip(before[0]), strip(during[0]))
+expect("copy mode over less shows its screen", strip(before[0]), strip(during[0], before[0]))
 keys("gjV")
 keys("y")
 after = settle()
